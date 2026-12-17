@@ -8,6 +8,7 @@
 | --- | --- |
 | [business-xray](business-xray/) | 企业价值穿透分析：纵、横、深、估，从财报事实到护城河、现金流与长期投资价值。 |
 | [experiment-briefing](experiment-briefing/) | 将实验结果、项目进展和阶段复盘整理成可追溯的一页汇报。 |
+| [notion-to-wiki-weekly](notion-to-wiki-weekly/) | Notion 规范化详录（强制标明更新日期）与 Confluence Wiki 极简周报提炼双端工作流。 |
 | [project-orchestrator](project-orchestrator/) | 编排长期研发项目，协调 Agent、远程执行、GitHub、Linear 与 Notion。 |
 | [update-agent-clis](update-agent-clis/) | 检查并更新 Claude Code、Codex 等 Agent CLI，优先使用可靠镜像。 |
 
