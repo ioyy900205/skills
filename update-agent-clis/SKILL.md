@@ -1,6 +1,6 @@
 ---
 name: update-agent-clis
-description: 更新本机的 agent CLI 工具（Claude Code、Codex、Gemini CLI、Qwen Code、dsh、aider 等）。用户想更新或升级这些 CLI、想知道它们是不是最新版、嫌版本太旧，或者问某次更新进展如何、为什么卡住时使用——包括没点名具体工具、只泛泛说"更新 agent / 升级 CLI"的情况。核心是镜像优先且镜像必须直连：本机环境变量设了 http(s)_proxy，npm 经代理访问 npmmirror 只有约 20 KB/s，加 --noproxy=npmmirror.com 直连可达 6~13 MB/s；一律按命令传参，不改全局配置。
+description: 更新本机的 agent CLI 工具（Claude Code、Codex、Gemini CLI、Qwen Code、Antigravity CLI（agy）、dsh、aider 等）。用户想更新或升级这些 CLI、想知道它们是不是最新版、嫌版本太旧，或者问某次更新进展如何、为什么卡住时使用——包括没点名具体工具、只泛泛说"更新 agent / 升级 CLI"的情况。核心是镜像优先且镜像必须直连：本机环境变量设了 http(s)_proxy，npm 经代理访问 npmmirror 只有约 20 KB/s，加 --noproxy=npmmirror.com 直连可达 6~13 MB/s；一律按命令传参，不改全局配置。
 ---
 
 # 更新 agent CLI
@@ -39,7 +39,21 @@ python3 <skill目录>/scripts/check_agents.py
 
 ### 3. 逐个更新
 
-用表里 `升级命令` 列给出的命令，它已经带好了镜像和直连参数：
+**先看有没有更新已经在跑**（Paseo 之类的宿主会自己启动 `codex update`），有就等它结束再验证，不要再起一份：
+
+```bash
+ps -axo pid,etime,command | grep -E 'npm install|brew.*upgrade|(codex|claude|agy) update' | grep -v grep
+```
+
+**装的时候用什么，更新就用什么**，以表里的 `安装方式` 为准，混用会装出第二份：
+
+| 安装方式 | 更新命令 |
+|---|---|
+| `npm-global` | `npm install -g …`（带镜像和直连参数） |
+| `brew-cask` / `brew-formula` | `brew upgrade --cask …` / `--formula …` |
+| `原生安装` | 工具自带的命令，如 `claude update`、`agy update` |
+
+直接用表里 `升级命令` 列给出的命令。npm 的已经带好了镜像和直连参数：
 
 ```bash
 npm install -g @openai/codex@latest --registry=https://registry.npmmirror.com --noproxy=npmmirror.com
@@ -134,6 +148,8 @@ Warning: Multiple installations found
 
 它把软链当成了第二份独立的 native 安装。真让它执行更新，可能装出第二份、造成版本打架。**npm 装的就用 npm 更新**，路径统一、可预测。
 
+反过来，真正的原生安装（软链解析到 `~/.local/share/claude/versions/` 下，表里显示 `原生安装`）就该用 `claude update`，不要用 npm。
+
 ### 4. 换源之前先核对哈希
 
 打算从一个源切到另一个源时，先确认两边是同一份文件：
@@ -153,15 +169,41 @@ curl -s --noproxy npmmirror.com 'https://registry.npmmirror.com/<pkg>/<version>'
 
 本机的 claude / codex 装在 `~/.nvm/versions/node/v24.16.0/lib/node_modules/` 下。如果用户 `nvm use` 到别的 node 版本，这两个命令会从 PATH 上消失——**这不是安装失败**。遇到"命令找不到"时先确认 `node -v` 是不是还是装机时那个版本。
 
+### 7. `agy update` 下载约 10 分钟就超时，且不续传
+
+2026-12-29 macOS 实测：1.6.5 的包 114 MB，网速约 190 KB/s 时跑满 10 分钟仍没下完，报 `Download interrupted: context deadline exceeded`。旧版不受影响，但重试会从头下载，网速不变就还会超时。另外，`agy update | tail` 会吞掉失败的退出码，所以要以 `agy --version` 为准。
+
+**做法**：从官方清单取地址，用可续传的 curl 下载，SHA512 对上才替换。下面以 Apple 芯片的 Mac 为例，其它平台换清单名（如 `linux_amd64`），Linux 上用 `sha512sum` 代替 `shasum -a 512`：
+
+```bash
+set -e
+D="${TMPDIR:-/tmp}/agy-update"; mkdir -p "$D"; cd "$D"
+curl -fsSL https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_arm64.json -o m.json
+get() { python3 -I -c 'import json,sys; print(json.load(open("m.json"))[sys.argv[1]])' "$1"; }
+F="agy-$(get version).tar.gz"
+curl -fL -C - -o "$F" "$(get url)"     # 中断了就重跑，会接着下
+echo "$(get sha512)  $F" | shasum -a 512 -c
+tar xzf "$F" && ./antigravity --version
+cp -p ~/.local/bin/agy ./agy.bak       # 留旧版以便回退
+cp antigravity ~/.local/bin/.agy.new && chmod 755 ~/.local/bin/.agy.new
+mv -f ~/.local/bin/.agy.new ~/.local/bin/agy && agy --version
+```
+
+先确认没有 `agy update` 还在跑，免得两边抢带宽、抢着替换。单连接太慢时可以用 `curl -r` 分段并行：同一次实测里，6 段并行约 420 KB/s，单连接约 190~260 KB/s。
+
+### 8. macOS 上没有 `ss`
+
+上文的 `ss -tnp` 只适用于 Linux。macOS 用 `lsof -nP -a -p <pid> -i` 看连接对端，用 `nettop -P -L 1 -x -J bytes_in` 隔一会儿取两次，算下载速度。
+
 ## 扩展
 
-`scripts/check_agents.py` 顶部的 `KNOWN` 列表是候选清单，元素是 `(二进制名, 来源, 包名)`，来源支持 `npm` / `pypi` / `other`。装了新 CLI 就往里加一行。
+`scripts/check_agents.py` 顶部的 `KNOWN` 列表是候选清单，元素是 `(二进制名, 来源, 包名)`，来源支持 `npm` / `pypi` / `agy` / `other`，只决定去哪查最新版。原生安装的工具若有自更新命令，再往 `SELF_UPDATE` 加一行。装了新 CLI 就往里加一行。
 
-脚本会**从二进制的真实路径反推包名**（解析软链后取 `node_modules/` 后面那段），这比硬编码的映射表可信，因为路径反映实际安装位置——所以注册表里的包名填错了也能被路径纠正。表头对齐靠 `display_width()` 按东亚全角字符算 2 列，中文才不会错位。
+脚本会**从二进制的真实路径反推安装方式和包名**（解析软链后，先看 `Caskroom/`、`Cellar/`，再看 `node_modules/`，都没有就算原生安装），这比硬编码的映射表可信，因为路径反映实际安装位置——所以注册表里的包名填错了也能被路径纠正。表头对齐靠 `display_width()` 按东亚全角字符算 2 列，中文才不会错位。
 
 脚本查 npm 最新版时同样直连镜像（`npm view` 带 `--noproxy`）。pypi 的最新版用 `pip index versions` 问镜像，**不用镜像的 JSON API**：清华的 `/pypi/<包>/json` 数据陈旧（2026-09-28 aider-chat 在那里还是 0.50.1，官方已是 0.86.2），simple 索引才是新的，而 pip 读的正是 simple 索引。simple 索引 JSON 里的 `versions` 字段是按字符串排的（`0.9.0` 排在 `0.86.2` 后面），不能直接取最后一个。镜像地址可用环境变量 `NPM_MIRROR` / `NPM_NOPROXY` / `PIP_MIRROR` 覆盖。
 
-不在列表里的 CLI 也能查：先 `command -v <名字>` 找到路径，`readlink -f` 解析软链，看是不是落在某个 `node_modules/` 下——是的话就按 npm 全局包处理，不是的话多半是自更新或 curl 装的原生二进制（goose、cursor-agent 属于这类），让用户用该工具自带的自更新命令。
+不在列表里的 CLI 也能查：先 `command -v <名字>` 找到路径，`readlink -f` 解析软链，看是不是落在某个 `node_modules/` 下——是的话就按 npm 全局包处理，不是的话多半是自更新或 curl 装的原生二进制（goose、cursor-agent、agy 属于这类），让用户用该工具自带的自更新命令。
 
 ## 相关
 
