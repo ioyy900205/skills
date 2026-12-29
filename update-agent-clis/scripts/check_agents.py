@@ -10,7 +10,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -26,8 +28,16 @@ NPM_MIRROR = os.environ.get("NPM_MIRROR", "https://registry.npmmirror.com")
 NPM_NOPROXY = os.environ.get("NPM_NOPROXY", "npmmirror.com")
 PIP_MIRROR = os.environ.get("PIP_MIRROR", "https://pypi.tuna.tsinghua.edu.cn/simple")
 
+AGY_MANIFEST = (
+    "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{}.json"
+)
+
+# 原生安装（不归 npm / brew 管）时，各工具自带的更新命令
+SELF_UPDATE = {"claude": "claude update", "agy": "agy update"}
+
 # 候选注册表：(二进制名, 来源, 包名)
 # 来源为 npm / pypi 时包名必填；other 表示非包管理器安装（自更新或 curl 装的原生二进制）。
+# 来源只说明"去哪查最新版"；实际安装方式一律由 detect_install 按真实路径判断。
 # 这张表只是"起点"，不是白名单——PATH 上还有别的 agent CLI 时，
 # 用下面的 derive_npm_pkg 单独查它即可。
 KNOWN: list[tuple[str, str, str]] = [
@@ -40,6 +50,7 @@ KNOWN: list[tuple[str, str, str]] = [
     ("amp", "npm", "@sourcegraph/amp"),
     ("dsh", "npm", "@deepseek-ai/dsh"),
     ("aider", "pypi", "aider-chat"),
+    ("agy", "agy", ""),
     ("goose", "other", ""),
     ("cursor-agent", "other", ""),
 ]
@@ -88,7 +99,51 @@ def latest_version(source: str, pkg: str) -> str:
         )
         m = VERSION_RE.search(out)
         return m.group(0) if m else ""
+    if source in ("cask", "formula"):
+        out = run(["brew", "info", f"--{source}", "--json=v2", pkg], timeout=60)
+        try:
+            data = json.loads(out)
+            if source == "cask":
+                # cask 版本可能形如 "2.43.1,4643048328658944"，逗号后是构建号
+                return data["casks"][0]["version"].split(",")[0]
+            return data["formulae"][0]["versions"]["stable"]
+        except (ValueError, KeyError, IndexError):
+            return ""
+    if source == "agy":
+        arch = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
+        url = AGY_MANIFEST.format(f"{platform.system().lower()}_{arch}")
+        try:
+            return json.loads(run(["curl", "-fsSL", "--max-time", "20", url], timeout=25))["version"]
+        except (ValueError, KeyError):
+            return ""
     return ""
+
+
+def detect_install(real_path: str) -> tuple[str, str]:
+    """按真实路径判断安装方式，返回 (cask|formula|npm|native, 包名)。
+
+    brew 必须先于 npm 判断：用 formula 装的 Node 工具，路径里同样带 node_modules
+    （.../Cellar/gemini-cli/<版本>/libexec/lib/node_modules/...）。
+    """
+    m = re.search(r"/(Caskroom|Cellar)/([^/]+)/", real_path)
+    if m:
+        return ("cask" if m.group(1) == "Caskroom" else "formula"), m.group(2)
+    pkg = derive_npm_pkg(real_path)
+    return ("npm", pkg) if pkg else ("native", "")
+
+
+def is_current(cur: str, lat: str) -> bool:
+    """当前版本不低于最新版即算已最新；镜像可能滞后，不能因此建议"降级"。"""
+    if cur == lat:
+        return True
+
+    def nums(v: str) -> tuple[int, ...]:
+        return tuple(int(x) for x in v.split("-")[0].split(".")[:3])
+
+    try:
+        return nums(cur) > nums(lat)
+    except ValueError:
+        return False
 
 
 def derive_npm_pkg(real_path: str) -> str | None:
@@ -144,27 +199,30 @@ def main() -> int:
         # 不解析的话会把同一份安装误判成两份（claude update 就栽在这上面）。
         real = os.path.realpath(binpath)
 
-        # 路径能反推出包名时以路径为准（它是事实），否则退回注册表里的值
-        derived = derive_npm_pkg(real)
-        if derived:
-            source, pkg = "npm", derived
+        # 安装方式以路径为准（它是事实），注册表只用来决定去哪查最新版
+        kind, derived = detect_install(real)
+        if kind != "native":
+            source, pkg = kind, derived
 
         cur = current_version(name)
         lat = latest_version(source, pkg)
 
-        if source == "npm":
+        if kind == "npm":
             how = f"npm-global({pkg})"
             cmd = f"npm install -g {pkg}@latest --registry={NPM_MIRROR} --noproxy={NPM_NOPROXY}"
+        elif kind in ("cask", "formula"):
+            how = f"brew-{kind}({pkg})"
+            cmd = f"brew upgrade --{kind} {pkg}"
         elif source == "pypi":
             how = f"pypi({pkg})"
             cmd = f"pip install -U {pkg} -i {PIP_MIRROR}"
         else:
-            how = "手动安装"
-            cmd = "用该工具自带的自更新命令，或查官方文档"
+            how = "原生安装"
+            cmd = SELF_UPDATE.get(name, "用该工具自带的自更新命令，或查官方文档")
 
         if not lat:
             status, cmd = "未知", "（查不到最新版，见 SKILL.md 排查）"
-        elif cur == lat:
+        elif is_current(cur, lat):
             status, cmd = "已最新", "-"
         else:
             status = "可更新"
