@@ -45,7 +45,7 @@ echo "目标文件: $OUT"
 if [[ ! -f "$SRC" ]]; then
   echo "失败: 源文件不存在: $SRC"
   rc=1
-elif [[ ! -d "$DEST" ]]; then
+elif [[ ! -d "$DEST" || -L "$DEST" ]]; then
   echo "失败: 目标目录不存在: $DEST"
   rc=1
 elif [[ ! -w "$DEST" || ! -x "$DEST" ]]; then
@@ -71,7 +71,7 @@ else
     else
       part="$DEST/.$NAME.part.$$"
       trap '[[ -n "${{part:-}}" ]] && rm -f -- "$part"' EXIT
-      if cp -- "$SRC" "$part" && [[ "$(sha "$part")" == "$want" ]] && mv -nT -- "$part" "$OUT"; then
+      if cp -- "$SRC" "$part" && [[ "$(sha "$part")" == "$want" ]] && mv -nT -- "$part" "$OUT" && [[ -f "$OUT" && ! -L "$OUT" && "$(sha "$OUT")" == "$want" ]]; then
         part=''
         echo "完成: $OUT"
       else
