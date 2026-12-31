@@ -1,9 +1,26 @@
 ---
 name: update-agent-clis
-description: 更新本机的 agent CLI 工具（Claude Code、Codex、Gemini CLI、Qwen Code、Antigravity CLI（agy）、dsh、aider 等）。用户想更新或升级这些 CLI、想知道它们是不是最新版、嫌版本太旧，或者问某次更新进展如何、为什么卡住时使用——包括没点名具体工具、只泛泛说"更新 agent / 升级 CLI"的情况。核心是镜像优先且镜像必须直连：本机环境变量设了 http(s)_proxy，npm 经代理访问 npmmirror 只有约 20 KB/s，加 --noproxy=npmmirror.com 直连可达 6~13 MB/s；一律按命令传参，不改全局配置。
+description: 检查并在空闲时更新 macOS 上的 Paseo 桌面版，也可更新本机的 agent CLI 工具（Claude Code、Codex、Gemini CLI、Qwen Code、Antigravity CLI（agy）、dsh、aider 等）。用户想更新或升级这些 CLI、想知道它们是不是最新版、嫌版本太旧，或者问某次更新进展如何、为什么卡住时使用——包括没点名具体工具、只泛泛说"更新 agent / 升级 CLI"的情况。核心是镜像优先且镜像必须直连：本机环境变量设了 http(s)_proxy，npm 经代理访问 npmmirror 只有约 20 KB/s，加 --noproxy=npmmirror.com 直连可达 6~13 MB/s；一律按命令传参，不改全局配置。
 ---
 
 # 更新 agent CLI
+
+## Paseo 桌面版（macOS）
+
+Paseo 托管的会话会随应用退出而断开。用户只想查询版本时，运行第一条命令。用户已授权升级和空闲重启时，在其他 CLI 维护结束后运行第二条。仅更新 Agent CLI 时不重启 Paseo。
+
+在本技能目录执行，需使用已登录 GitHub 的 `gh`、Python 3.9+ 和 macOS 命令行工具。
+
+```bash
+python3 -I scripts/update_paseo.py
+python3 -I scripts/update_paseo.py --queue
+```
+
+- 支持安装在 `/Applications/Paseo.app`、由桌面版管理后台服务的稳定版。按当前架构选择 GitHub 官方 `getpaseo/paseo` 最新正式发布的标准 ZIP。版本相同或更高时不重装。仅升级应用，不更改用户数据和网关配置。
+- 公开安装包从 GitHub 直连分段并行下载，失败时重试系统默认网络。使用 GitHub API 提供的 SHA-256、原开发者团队签名、应用标识、Apple 公证和内置 CLI 版本验证。验证失败即停止。
+- `--queue` 交给当前用户的一次性 launchd 任务。它会检查所有工作区、后台 Agent、待回复请求和 Paseo 终端，间隔 15 秒连续两次确认空闲后请求正常退出。仍忙则最多等待 6 小时，不强制退出。开启退出后保留后台服务的用户需另行处理。
+- 旧版和新版必须位于同一卷。交换应用目录后再次验证，验证失败则交换回原版。随后重新打开应用并核对后台版本。旧版暂存在 `~/Library/Caches/agent-cli-maintenance/paseo-<新版本>/Paseo.app`，确认运行稳定后可清理旧缓存。
+- 排队后在本轮回复中注明“已排队，等待空闲重启”。下一次运行时检查 `~/Library/Logs/Paseo/skill-update.log` 和 `/Applications/Paseo.app/Contents/Resources/bin/paseo status --json` 的 `daemonVersion`，验证通过后才报告升级成功。
 
 ## 这个 skill 解决什么
 
