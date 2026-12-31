@@ -12,6 +12,7 @@
 | [project-orchestrator](project-orchestrator/) | 编排长期研发项目，协调 Agent、远程执行、GitHub、Linear 与 Notion。 |
 | [timesheet-autofill](timesheet-autofill/) | 结合 Notion 日志与 Confluence Wiki 周报，自动脱敏填报、分周保存并确认后提交 Web 工时系统。 |
 | [update-agent-clis](update-agent-clis/) | 更新 Claude Code、Codex 等 Agent CLI，支持在 macOS 上空闲时升级 Paseo 桌面版。 |
+| [intranet-file-placement](intranet-file-placement/) | 通过 44 → 230 → 内网 taskwatch 安全、幂等地放置单个文件并核对结果。 |
 
 ## 安装
 
